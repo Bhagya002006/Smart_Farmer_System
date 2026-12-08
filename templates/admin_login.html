@@ -1,0 +1,97 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Admin Login</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<div class="header">Admin Login</div>
+
+<div class="container">
+    <h2>Administrator Login</h2>
+    {% if request.args.get('registered') == 'success' %}
+<p style="color:green; text-align:center;">
+    Registration successful! Please login.
+</p>
+{% endif %}
+
+{% if message %}
+<p style="color:red; text-align:center;">
+    {{ message }}
+</p>
+{% endif %}
+    <form method="POST" action="/admin-login">
+
+        <label>Username</label>
+        <input type="text" name="username" required>
+
+
+
+<label>Password</label>
+
+<div style="position:relative; width:100%; margin-bottom:18px;">
+    <input
+        type="password"
+        id="login_password"
+        name="password"
+        placeholder="Enter your password"
+        required
+        style="width:100%; height:44px; box-sizing:border-box; padding:10px 45px 10px 12px;"
+    >
+
+    <span
+        onclick="togglePassword('login_password', this)"
+        style="position:absolute; right:12px; top:50%; transform:translateY(-50%); cursor:pointer; z-index:5; font-size:20px; user-select:none;"
+        title="Show password"
+    >👁</span>
+</div>
+
+
+
+        <br>
+
+        <button type="submit">Login</button>
+
+    </form>
+
+    
+    <a href="/">Back to Home</a>
+</div>
+
+<script>
+function togglePassword() {
+    const password = document.getElementById("password");
+    const button = event.target;
+
+    if (password.type === "password") {
+        password.type = "text";
+        button.textContent = "Hide";
+    } else {
+        password.type = "password";
+        button.textContent = "Show";
+    }
+}
+</script>
+
+
+<script>
+function togglePassword(inputId, icon) {
+    const input = document.getElementById(inputId);
+
+    if (input.type === "password") {
+        input.type = "text";
+        icon.textContent = "🙈";
+        icon.title = "Hide password";
+    } else {
+        input.type = "password";
+        icon.textContent = "👁";
+        icon.title = "Show password";
+    }
+}
+</script>
+
+
+</body>
+</html>

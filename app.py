@@ -1,8 +1,13 @@
-from flask import Flask, render_template, request, redirect, url_for
+from werkzeug.security import generate_password_hash, check_password_hash
+from flask import Flask, session, request, render_template, redirect, url_for, flash
 import mysql.connector
 import os
 
 app = Flask(__name__)
+app.secret_key = os.environ.get(
+    "FLASK_SECRET_KEY",
+    "development-secret-change-before-deployment"
+)
 
 # ---------------- DATABASE CONNECTION ----------------
 db = mysql.connector.connect(
@@ -17,6 +22,91 @@ cursor = db.cursor()
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/admin-login", methods=["GET", "POST"])
+def admin_login():
+
+    message = ""
+
+    if request.method == "POST":
+
+        username = request.form["username"].strip()
+        password = request.form["password"]
+
+        cursor.execute(
+            "SELECT admin_id, username, password FROM admin WHERE username = %s",
+            (username,)
+        )
+
+        admin = cursor.fetchone()
+
+        if admin and check_password_hash(admin[2], password):
+
+            session["admin_id"] = admin[0]
+            session["admin_username"] = admin[1]
+
+            return redirect(url_for("admin_dashboard"))
+
+        message = "Invalid username or password."
+
+    return render_template("admin_login.html", message=message)
+
+
+@app.route("/admin-register", methods=["GET", "POST"])
+def admin_register():
+
+    message = ""
+
+    if request.method == "POST":
+
+        username = request.form["username"].strip()
+        email = request.form["email"].strip()
+        password = request.form["password"]
+
+        # Check existing username
+        cursor.execute(
+            "SELECT admin_id FROM admin WHERE username = %s",
+            (username,)
+        )
+        existing_username = cursor.fetchone()
+
+        # Check existing email
+        cursor.execute(
+            "SELECT admin_id FROM admin WHERE email = %s",
+            (email,)
+        )
+        existing_email = cursor.fetchone()
+
+        if existing_username and existing_email:
+            message = "Username and email are already registered."
+
+        elif existing_username:
+            message = "Username already exists. Try another username."
+
+        elif existing_email:
+            message = "Email already registered. Try another email."
+
+        else:
+            hashed_password = generate_password_hash(password)
+
+            try:
+                cursor.execute(
+                    """INSERT INTO admin (username, email, password)
+                       VALUES (%s, %s, %s)""",
+                    (username, email, hashed_password)
+                )
+
+                db.commit()
+
+                return redirect(url_for("admin_login", registered="success"))
+
+            except mysql.connector.Error:
+                db.rollback()
+                message = "Registration failed. Please try again."
+
+    return render_template("admin_register.html", message=message)
+
 
 # ---------------- FARMER ----------------
 @app.route("/farmer", methods=["GET", "POST"])
@@ -342,7 +432,7 @@ def farmer_dashboard(farmer_id):
     farmer_orders = cursor.fetchall()
 
     return render_template(
-        "farmer_dashboard.html",
+        "farmers_dashboard.html",
         farmer=farmer_data,
         total_crops=total_crops,
         available_stock=available_stock,
@@ -794,7 +884,149 @@ def farmer_reviews():
     )
 
 
+# ---------------- RUN ----------------
+# ---------------- APMC MARKET PRICES ----------------
 
+
+# Manage APMC - Admin entry
+
+@app.route("/admin/apmc", methods=["GET", "POST"])
+def admin_apmc():
+
+    if "admin_id" not in session:
+        return redirect(url_for("admin_login"))
+
+    # Initialize messages
+    message = None
+    message_type = None
+
+    if request.method == "POST":
+
+        try:
+            report_date = request.form["report_date"]
+            state = request.form["state"]
+            district = request.form["district"]
+            market_name = request.form["market_name"]
+            commodity = request.form["commodity"]
+
+            variety = request.form.get("variety", "")
+            grade = request.form.get("grade", "")
+
+            arrival_quantity = request.form.get("arrival_quantity") or 0
+            arrival_unit = request.form.get("arrival_unit", "Quintal")
+
+            min_price = float(request.form["min_price"])
+            max_price = float(request.form["max_price"])
+            modal_price = float(request.form["modal_price"])
+
+            price_unit = request.form.get("price_unit", "Rs/Quintal")
+            source = request.form.get("source", "Admin Entry")
+
+            # Price validation
+            if min_price < 0 or max_price < 0 or modal_price < 0:
+                raise ValueError("Prices cannot be negative.")
+
+            if min_price > max_price:
+                raise ValueError("Minimum price cannot exceed maximum price.")
+
+            if not min_price <= modal_price <= max_price:
+                raise ValueError(
+                    "Modal price must be between minimum and maximum price."
+                )
+
+            # Insert into MySQL
+            cursor.execute("""
+                INSERT INTO apmc_market_prices
+                (
+                    report_date,
+                    state,
+                    district,
+                    market_name,
+                    commodity,
+                    variety,
+                    grade,
+                    arrival_quantity,
+                    arrival_unit,
+                    min_price,
+                    max_price,
+                    modal_price,
+                    price_unit,
+                    source
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                report_date,
+                state,
+                district,
+                market_name,
+                commodity,
+                variety,
+                grade,
+                arrival_quantity,
+                arrival_unit,
+                min_price,
+                max_price,
+                modal_price,
+                price_unit,
+                source
+            ))
+
+            db.commit()
+
+            message = "APMC market price added successfully!"
+            message_type = "success"
+
+        except ValueError as error:
+            db.rollback()
+            message = str(error)
+            message_type = "error"
+
+        except Exception as error:
+            db.rollback()
+            message = "Unable to save market price: " + str(error)
+            message_type = "error"
+
+    return render_template(
+        "admin_apmc.html",
+        message=message,
+        message_type=message_type
+    )
+
+
+# View APMC - Display only
+@app.route("/apmc-market-prices", methods=["GET"])
+def apmc_market_prices():
+
+    cursor.execute("""
+        SELECT *
+        FROM apmc_market_prices
+        ORDER BY report_date DESC, market_id DESC
+    """)
+
+    market_prices = cursor.fetchall()
+
+    return render_template(
+        "apmc_market_prices.html",
+        market_prices=market_prices
+    )
+
+@app.route("/admin-dashboard")
+def admin_dashboard():
+
+    if "admin_id" not in session:
+        return redirect(url_for("admin_login"))
+
+    return render_template(
+        "admin_dashboard.html",
+        admin_username=session["admin_username"]
+    )
+@app.route("/admin-logout")
+def admin_logout():
+
+    session.pop("admin_id", None)
+    session.pop("admin_username", None)
+
+    return redirect(url_for("admin_login"))
 # ---------------- RUN ----------------
 if __name__ == "__main__":
     app.run(debug=True)
